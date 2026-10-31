@@ -84,6 +84,10 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           # The binary reports the version of the tag (v1.2.3 -> 1.2.3)
           build-args: VERSION=${{ github.ref_name }}
+          # Always take the latest base image and rebuild the runtime stage (apk upgrade) without cache,
+          # the Rust build stage keeps its cache
+          pull: true
+          no-cache-filters: runtime
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform }}
           cache-to: type=gha,scope=${{ matrix.platform }},mode=max

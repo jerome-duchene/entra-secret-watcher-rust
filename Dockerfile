@@ -30,7 +30,9 @@ RUN touch src/main.rs src/lib.rs && cargo build --release
 FROM alpine:3 AS runtime
 WORKDIR /app
 
-RUN apk add --no-cache ca-certificates \
+# apk upgrade pulls the latest security fixes for the installed packages (base image may lag behind)
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
     && addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser
 
