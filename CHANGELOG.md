@@ -15,3 +15,7 @@ uses [Semantic Versioning](https://semver.org/).
   feature-compatible with its 0.5.0 release: scheduled and on-demand (`POST /scan`) scans, Gotify, Email (Graph),
   Teams and generic webhook channels, dry-run, Prometheus `/metrics`, OTLP push of traces, metrics and logs.
 - `Server__Listen` to choose the listen address.
+
+### Fixed
+- A failed scan now marks its `CredentialScanJob.Execute` span as an error, so failed scans appear with
+  `status = error` in Tempo (they were exported with an unset status).

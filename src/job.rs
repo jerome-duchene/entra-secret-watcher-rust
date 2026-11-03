@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
+use opentelemetry::trace::Status;
 use tracing::{error, info, instrument, warn};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::config::WatcherOptions;
 use crate::metrics::ScanMetrics;
@@ -45,6 +47,8 @@ impl CredentialScanJob {
             Err(e) => {
                 self.metrics.record_failure();
                 error!("Credential scan job failed: {e:#}");
+                // Without this the span stays "unset" and never matches `status = error` in Tempo
+                tracing::Span::current().set_status(Status::error(format!("{e:#}")));
                 return Err(e);
             }
         };
