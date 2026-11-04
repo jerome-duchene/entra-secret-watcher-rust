@@ -7,6 +7,8 @@ struct FakeTask {
     max_concurrent: AtomicUsize,
     runs: AtomicUsize,
     fail: bool,
+    /// Number of initial runs that fail before the task starts succeeding
+    fail_first: usize,
 }
 
 #[async_trait]
@@ -16,8 +18,8 @@ impl ScanTask for FakeTask {
         self.max_concurrent.fetch_max(now, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(30)).await;
         self.running.fetch_sub(1, Ordering::SeqCst);
-        self.runs.fetch_add(1, Ordering::SeqCst);
-        if self.fail { anyhow::bail!("boom") } else { Ok(()) }
+        let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.fail || run <= self.fail_first { anyhow::bail!("boom") } else { Ok(()) }
     }
 }
 
@@ -62,6 +64,32 @@ async fn run_on_startup_scans_immediately() {
     handle.abort();
 
     assert_eq!(task.runs.load(Ordering::SeqCst), 1);
+}
+
+const FAST: Backoff = Backoff { retries: 3, initial: Duration::from_millis(1), max: Duration::from_millis(4) };
+
+#[tokio::test]
+async fn failed_startup_scan_is_retried_until_it_succeeds() {
+    let task = Arc::new(FakeTask { fail_first: 2, ..Default::default() });
+    let scheduler = ScanScheduler::with_startup_backoff("0 0 1 1 *", task.clone(), true, FAST).unwrap();
+
+    let handle = tokio::spawn(scheduler.run());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    handle.abort();
+
+    assert_eq!(task.runs.load(Ordering::SeqCst), 3); // 2 failures + 1 success, then it waits for the cron
+}
+
+#[tokio::test]
+async fn startup_scan_retries_are_bounded() {
+    let task = Arc::new(FakeTask { fail: true, ..Default::default() });
+    let scheduler = ScanScheduler::with_startup_backoff("0 0 1 1 *", task.clone(), true, FAST).unwrap();
+
+    let handle = tokio::spawn(scheduler.run());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    handle.abort();
+
+    assert_eq!(task.runs.load(Ordering::SeqCst), 4); // first attempt + 3 retries
 }
 
 #[tokio::test]

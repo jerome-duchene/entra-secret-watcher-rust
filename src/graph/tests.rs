@@ -145,6 +145,33 @@ async fn graph_failure_is_reported_with_status_and_body() {
 }
 
 #[tokio::test]
+async fn connection_errors_are_retried_then_reported() {
+    // Nothing listens on this port: every attempt fails with a connection error, like a DNS failure would
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+
+    let fast = Backoff { retries: 2, initial: Duration::from_millis(1), max: Duration::from_millis(2) };
+    let graph = GraphClient::with_base_urls(reqwest::Client::new(), entra(), &url, &url).with_backoff(fast);
+
+    let error = format!("{:#}", graph.get_applications().await.unwrap_err());
+    assert!(error.contains("Token request failed"), "{error}");
+}
+
+#[tokio::test]
+async fn http_errors_are_not_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("unavailable"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client(&server).get_applications().await.unwrap_err();
+    // `expect(1)` is verified when the server is dropped
+}
+
+#[tokio::test]
 async fn send_mail_posts_the_expected_message() {
     let server = MockServer::start().await;
     mock_token(&server, 3600).await;

@@ -1,6 +1,8 @@
 //! Minimal Microsoft Graph client (client-credentials flow over plain HTTP) covering the two calls we need.
 //!
-//! No retry on purpose: `sendMail` is not idempotent, a retry could send a duplicate email.
+//! Only connection errors (DNS resolution, refused/unreachable connection) are retried, with a backoff: the request
+//! never reached the server, so retrying is safe even for `sendMail`, which is not idempotent. Anything that may
+//! have been received (timeout, HTTP error) is not retried, to avoid sending a duplicate email.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::config::EntraOptions;
 use crate::metrics::ScanMetrics;
+use crate::retry::{Backoff, retry};
 
 const GRAPH_URL: &str = "https://graph.microsoft.com/v1.0";
 const LOGIN_URL: &str = "https://login.microsoftonline.com";
@@ -61,6 +64,7 @@ pub struct GraphClient {
     login_url: String,
     token: Mutex<Option<CachedToken>>,
     metrics: Option<Arc<ScanMetrics>>,
+    backoff: Backoff,
 }
 
 impl GraphClient {
@@ -76,7 +80,14 @@ impl GraphClient {
             login_url: login_url.trim_end_matches('/').to_string(),
             token: Mutex::new(None),
             metrics: None,
+            backoff: Backoff::GRAPH,
         }
+    }
+
+    /// Overrides the backoff applied to connection errors.
+    pub fn with_backoff(mut self, backoff: Backoff) -> Self {
+        self.backoff = backoff;
+        self
     }
 
     /// Counts every Graph call per result (a failed token acquisition counts as a failed call).
@@ -128,7 +139,19 @@ impl GraphClient {
 
     async fn call(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let token = self.access_token().await?;
-        let response = request.bearer_auth(token).send().await.context("Graph request failed")?;
+        let request = request.bearer_auth(token);
+        let response = retry(
+            "Graph request",
+            self.backoff,
+            reqwest::Error::is_connect,
+            || {
+                // Bodies are in-memory JSON, so the request is always cloneable
+                let attempt = request.try_clone().expect("Graph requests have a cloneable body");
+                attempt.send()
+            },
+        )
+        .await
+        .context("Graph request failed")?;
         let status = response.status();
         if !status.is_success() {
             let method_and_url = response.url().path().to_string();
@@ -144,7 +167,7 @@ impl GraphClient {
             return Ok(token.value.clone());
         }
 
-        let response = self
+        let request = self
             .http
             .post(format!("{}/{}/oauth2/v2.0/token", self.login_url, urlencode(&self.entra.tenant_id)))
             .form(&[
@@ -152,10 +175,12 @@ impl GraphClient {
                 ("client_id", self.entra.client_id.as_str()),
                 ("client_secret", self.entra.client_secret.as_str()),
                 ("scope", "https://graph.microsoft.com/.default"),
-            ])
-            .send()
-            .await
-            .context("Token request failed")?;
+            ]);
+        let response = retry("Token request", self.backoff, reqwest::Error::is_connect, || {
+            request.try_clone().expect("Token request has a cloneable body").send()
+        })
+        .await
+        .context("Token request failed")?;
 
         let status = response.status();
         if !status.is_success() {
