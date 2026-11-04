@@ -140,16 +140,11 @@ impl GraphClient {
     async fn call(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let token = self.access_token().await?;
         let request = request.bearer_auth(token);
-        let response = retry(
-            "Graph request",
-            self.backoff,
-            reqwest::Error::is_connect,
-            || {
-                // Bodies are in-memory JSON, so the request is always cloneable
-                let attempt = request.try_clone().expect("Graph requests have a cloneable body");
-                attempt.send()
-            },
-        )
+        let response = retry("Graph request", self.backoff, reqwest::Error::is_connect, || {
+            // Bodies are in-memory JSON, so the request is always cloneable
+            let attempt = request.try_clone().expect("Graph requests have a cloneable body");
+            attempt.send()
+        })
         .await
         .context("Graph request failed")?;
         let status = response.status();

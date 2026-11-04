@@ -14,10 +14,15 @@ fn delay_doubles_and_is_capped() {
 #[tokio::test]
 async fn retries_until_success() {
     let calls = AtomicU32::new(0);
-    let result: Result<u32, String> = retry("op", FAST, |_| true, || async {
-        let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
-        if n < 3 { Err("down".to_string()) } else { Ok(n) }
-    })
+    let result: Result<u32, String> = retry(
+        "op",
+        FAST,
+        |_| true,
+        || async {
+            let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if n < 3 { Err("down".to_string()) } else { Ok(n) }
+        },
+    )
     .await;
 
     assert_eq!(result, Ok(3));
@@ -26,10 +31,15 @@ async fn retries_until_success() {
 #[tokio::test]
 async fn gives_up_after_the_configured_retries() {
     let calls = AtomicU32::new(0);
-    let result: Result<(), String> = retry("op", FAST, |_| true, || async {
-        calls.fetch_add(1, Ordering::SeqCst);
-        Err("down".to_string())
-    })
+    let result: Result<(), String> = retry(
+        "op",
+        FAST,
+        |_| true,
+        || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("down".to_string())
+        },
+    )
     .await;
 
     assert!(result.is_err());
@@ -39,10 +49,15 @@ async fn gives_up_after_the_configured_retries() {
 #[tokio::test]
 async fn non_transient_errors_are_not_retried() {
     let calls = AtomicU32::new(0);
-    let result: Result<(), String> = retry("op", FAST, |e: &String| e != "fatal", || async {
-        calls.fetch_add(1, Ordering::SeqCst);
-        Err("fatal".to_string())
-    })
+    let result: Result<(), String> = retry(
+        "op",
+        FAST,
+        |e: &String| e != "fatal",
+        || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("fatal".to_string())
+        },
+    )
     .await;
 
     assert!(result.is_err());
